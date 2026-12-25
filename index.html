@@ -247,16 +247,26 @@
 
     .rich-content .part-header, .rich-content .module-header {
       background: linear-gradient(135deg, var(--accent-deep), var(--accent));
-      color: #ffffff; padding: 15px 20px; border-radius: 12px;
-      margin: 0 0 18px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+      color: #ffffff !important; padding: 16px 20px; border-radius: 12px;
+      margin: 0 0 18px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
       font-size: 1.15rem; font-weight: 800;
     }
-    .rich-content .part-header .part-title { color: #ffffff !important; margin: 0; font-size: 1.2rem; }
-    .rich-content .part-desc { font-size: 0.87rem; font-weight: 500; opacity: 0.92; width: 100%; }
-    .rich-content .module-badge {
-      background: rgba(255, 255, 255, 0.22); color: #ffffff;
-      padding: 3px 11px; border-radius: 999px; font-size: 0.78rem; font-weight: 700;
+    .rich-content .part-header h2,
+    .rich-content .part-header h3,
+    .rich-content .part-header .part-title,
+    .rich-content .module-header h2,
+    .rich-content .module-header h3 {
+      color: #ffffff !important; margin: 0 !important; font-size: 1.2rem; font-weight: 800;
+      letter-spacing: -0.01em; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
     }
+    .rich-content .part-desc { font-size: 0.88rem; font-weight: 500; color: rgba(255, 255, 255, 0.94) !important; width: 100%; }
+    .rich-content .module-badge {
+      background: rgba(255, 255, 255, 0.22); color: #ffffff !important;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      padding: 3px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 700;
+    }
+    .study-stack { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+    .study-section { scroll-margin-top: 82px; }
 
     .rich-content .table-scroll { width: 100%; overflow-x: auto; margin: 14px 0; border-radius: 10px; border: 1px solid var(--border); }
     .rich-content table { width: 100%; border-collapse: collapse; font-size: 0.88rem; margin: 0; }
@@ -626,38 +636,81 @@
         });
       }
 
-      /* ---------------- TAB 1: FULL PDF STUDY GUIDE ---------------- */
+      let studyObserver = null;
+      function cleanupStudyObserver() {
+        if (studyObserver) { studyObserver.disconnect(); studyObserver = null; }
+      }
+
+      /* ---------------- TAB 1: FULL PDF STUDY GUIDE (CONTINUOUS SCROLL + SCROLL-SPY) ---------------- */
       function renderStudy(root) {
+        cleanupStudyObserver();
         const modules = window.STUDY_DATA.study[state.course];
-        const idx = Math.min(state.studyIdx[state.course], modules.length - 1);
-        const mod = modules[idx];
+        const activeIdx = Math.min(state.studyIdx[state.course], modules.length - 1);
 
         root.innerHTML = `
           <div class="two-col-layout">
-            <aside class="sidebar-panel">
+            <aside class="sidebar-panel" id="studySidebar">
               <h4>${state.course === "os" ? "CS6001 Modules (14)" : "CS6000 Lecture Decks (13)"}</h4>
               ${modules.map((m, i) => `
-                <button class="toc-btn ${i === idx ? "active" : ""}" data-mod="${i}" type="button">
+                <button class="toc-btn ${i === activeIdx ? "active" : ""}" data-mod="${i}" data-target="sec-${m.id}" type="button">
                   <span>${esc(m.short)}</span>
                 </button>
               `).join("")}
             </aside>
-            <section class="main-card rich-content" id="studyContentBox">
-              ${mod.html}
-              <div class="study-nav-footer">
-                <button class="btn" id="modPrev" type="button" ${idx === 0 ? "disabled" : ""}>← Previous Section</button>
-                <span class="pill">Section ${idx + 1} of ${modules.length}</span>
-                <button class="btn primary" id="modNext" type="button" ${idx === modules.length - 1 ? "disabled" : ""}>Next Section →</button>
-              </div>
-            </section>
+            <div class="study-stack" id="studyStack">
+              ${modules.map((m, i) => `
+                <section class="main-card rich-content study-section" id="sec-${m.id}" data-mod-idx="${i}">
+                  ${m.html}
+                </section>
+              `).join("")}
+            </div>
           </div>
         `;
-        wrapTables(document.getElementById("studyContentBox"));
-        root.querySelectorAll(".toc-btn").forEach(b => {
-          b.onclick = () => { state.studyIdx[state.course] = Number(b.dataset.mod); render(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+        const stack = document.getElementById("studyStack");
+        wrapTables(stack);
+
+        const sidebar = document.getElementById("studySidebar");
+        const tocBtns = [...sidebar.querySelectorAll(".toc-btn")];
+        const setActiveToc = (idx) => {
+          state.studyIdx[state.course] = idx;
+          tocBtns.forEach((b, i) => {
+            const isAct = i === idx;
+            b.classList.toggle("active", isAct);
+            if (isAct) b.scrollIntoView({ block: "nearest" });
+          });
+        };
+
+        tocBtns.forEach(b => {
+          b.onclick = () => {
+            const idx = Number(b.dataset.mod);
+            setActiveToc(idx);
+            const target = document.getElementById(b.dataset.target);
+            if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+          };
         });
-        document.getElementById("modPrev").onclick = () => { if (idx > 0) { state.studyIdx[state.course] = idx - 1; render(); window.scrollTo({ top: 0, behavior: "smooth" }); } };
-        document.getElementById("modNext").onclick = () => { if (idx < modules.length - 1) { state.studyIdx[state.course] = idx + 1; render(); window.scrollTo({ top: 0, behavior: "smooth" }); } };
+
+        // Scroll-spy: follow active module/deck automatically while scrolling
+        const sections = [...stack.querySelectorAll(".study-section")];
+        if ("IntersectionObserver" in window) {
+          const visible = new Map();
+          studyObserver = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+              const idx = Number(entry.target.dataset.modIdx);
+              if (entry.isIntersecting) visible.set(idx, entry.boundingClientRect.top);
+              else visible.delete(idx);
+            });
+            if (visible.size > 0) {
+              // Pick the topmost visible section closest to top of viewport
+              let bestIdx = null, bestDist = Infinity;
+              for (const [idx, top] of visible.entries()) {
+                const dist = Math.abs(top - 90);
+                if (dist < bestDist) { bestDist = dist; bestIdx = idx; }
+              }
+              if (bestIdx !== null) setActiveToc(bestIdx);
+            }
+          }, { rootMargin: "-80px 0px -55% 0px", threshold: [0, 0.1, 0.25] });
+          sections.forEach(sec => studyObserver.observe(sec));
+        }
       }
 
       /* ---------------- TAB 2: ANIMATIONS & STEP TABLES ---------------- */
@@ -964,6 +1017,7 @@
       /* ---------------- MAIN RENDER ---------------- */
       function render() {
         window.LABS.stop();
+        cleanupStudyObserver();
         document.body.dataset.course = state.course;
         document.querySelectorAll(".course-tab").forEach(t => t.classList.toggle("active", t.dataset.course === state.course));
         document.querySelectorAll(".nav-tab").forEach(t => t.classList.toggle("active", t.dataset.tab === state.tab));
